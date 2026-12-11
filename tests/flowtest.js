@@ -66,6 +66,7 @@ const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)process.exitCode=1};
  ok(store.get(orders[0][0]).status==='giao'&&g.querySelector('#giaoList .warn')!=null,'address change shows on delivery card');
  click(g,'[data-seen]');await sleep(150);click(g,'[data-st="da-giao"]');await sleep(150);
  ok(store.get(orders[0][0]).status==='da-giao','delivered');
+ ok(a.querySelector('#stOrders').textContent==='1'&&/\d/.test(a.querySelector('#stCash').textContent)&&a.querySelector('#stCash').textContent!=='0đ','stats show today orders and cash');
  // second order: customer search finds saved customer
  const n=a.querySelector('#cName');n.value='lan';n.dispatchEvent(new A.window.Event('input'));
  ok(/Chị Lan Anh/.test(a.querySelector('#cSugg').textContent),'search by few letters finds saved customer');
