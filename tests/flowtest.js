@@ -78,9 +78,35 @@ const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)process.exitCode=1};
  ok(/Đơn vừa bị huỷ/.test(k.querySelector('#bepDone').textContent),'kitchen told about cancelled order');
  // views render
  for(const v of ['khach','thuc-don']){A.window.location.hash='#'+v;await sleep(50);}
- ok(a.querySelectorAll('#kList .ord').length===0||true,'');
- A.window.location.hash='#khach';await sleep(50);ok(a.querySelectorAll('#kList .ord').length===1,'customers tab lists 1');
+ ok(a.querySelectorAll('#kList .cc').length===0||true,'');
+ A.window.location.hash='#khach';await sleep(50);ok(a.querySelectorAll('#kList .cc').length===1,'customers tab lists 1');
  A.window.location.hash='#thuc-don';await sleep(50);ok(a.querySelectorAll('#mList tr').length===4,'menu tab lists 4');
+
+ // daily menu post
+ A.window.location.hash='#thuc-don';await sleep(50);
+ a.querySelector('#tmText').value='MENU HÔM NAY 12/12\n🥓 Thịt kho trứng\n🥩 Cơm sườn 40k\nCanh chua - canh bí\n📩 Inbox đặt cơm nhé';
+ click(a,'#tmParse');ok(a.querySelectorAll('#tmOut .dm').length===4,'menu post split into 4 dishes');
+ click(a,'#tmApply');await sleep(400);
+ const menu=[...store.values()].filter(v=>v&&v.name&&'active' in v);
+ ok(menu.some(m=>m.name==='Thịt kho trứng'&&m.price===35000&&m.active),'new dish at 35k');
+ ok(menu.some(m=>m.name==='Canh bí'&&m.price===0&&m.cat==='Canh'),'canh free by default');
+ ok(store.get('menu/m2').active===false,'dish not in post hidden');
+ ok(store.get('menu/m4').active!==false,'drinks kept');
+ ok(store.get('menu/m1').price===40000&&store.get('menu/m1').active,'existing dish reused with new price');
+ // screenshot read: dishes the customer asked for
+ A.window.location.hash='#nhan-don';await sleep(80);
+ A.window.__qcTest.applyOcr([{t:'Thanh Vân',x:.2,x1:.5,y:.05,y1:.07},{t:'Chị ơi lấy em 2 thịt kho trứng',x:.05,x1:.4,y:.3,y1:.32},{t:'1 trà sữa nhé',x:.05,x1:.3,y:.4,y1:.42},{t:'Ship 12 Lê Lợi giúp em',x:.05,x1:.4,y:.5,y1:.52}]);
+ ok(a.querySelector('#cName').value==='Thanh Vân'&&a.querySelector('#cAddr').value==='12 Lê Lợi','name and address from screenshot');
+ ok(a.querySelectorAll('#ocrDish .it').length===2,'two dishes heard');
+ click(a,'#ocrDish [data-hall]');await sleep(20);
+ const pr=a.querySelector('#cart [data-price]');ok(a.querySelectorAll('#cart [data-k]').length===2&&pr!=null,'heard dishes added, off-menu one has price box');
+ pr.value='25000';pr.dispatchEvent(new A.window.Event('input',{bubbles:true}));
+ ok(a.querySelector('#oTotal').textContent.replace(/\D/g,'')==='95000','total with off-menu price');
+ click(a,'#oSubmit');await sleep(300);
+ const o3=[...store.values()].find(v=>v&&v.no===3);
+ ok(o3&&o3.items.some(i=>i.mid==='x-tra-sua'&&i.price===25000),'off-menu item saved with price');
+ const c3=[...store.values()].find(v=>v&&v.name==='Thanh Vân'&&v.fav);
+ ok(c3&&!Object.keys(c3.fav).some(k=>k.startsWith('x-')),'off-menu item not counted as usual dish');
  console.log('errors:',A.errs,K.errs,G.errs);
  process.exit();
 })();
