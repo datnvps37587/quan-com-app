@@ -1,0 +1,20 @@
+// Checks how chat lines are read into dishes, notes and address (sample text only).
+const fs = require('fs');
+const html = fs.readFileSync(__dirname + '/../index.html', 'utf8');
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const a = html.indexOf('const SKIP = /'), b = html.indexOf('function guessAddr(lines)');
+const src = html.slice(a, html.indexOf('\n', b));
+const S = {menu: [{id: 'a', name: 'Thịt kho trứng'}, {id: 'b', name: 'Canh cải thảo'}]};
+const f = new Function('norm', 'S', src + ';return {parseChat, parseItem}')(norm, S);
+const L = (t, y) => ({t, x: 0.16, x1: 0.6, y, y1: y + 0.022});
+let fail = 0;
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fail++; };
+let pc = f.parseChat([L('Tên mẫu', 0.07), L('Ship em 1 phần cơm thịt xào', 0.30), L('chua ngọt, ít cơm nhiều rau', 0.325)]);
+ok(!pc.addr && pc.items.length === 1 && pc.items[0].text === 'Cơm thịt xào chua ngọt', '"Ship em 1 phần ..." is a dish, not an address');
+ok(pc.notes.includes('Ít cơm nhiều rau'), 'wrapped note kept as note');
+pc = f.parseChat([L('Tên mẫu', 0.07), L('Lấy em 2 thịt kho trứng', 0.30), L('Ship hẻm 12 đường mẫu nha', 0.40)]);
+ok(pc.addr === 'hẻm 12 đường mẫu' && pc.items[0].qty === 2, 'ship line with street is the address');
+pc = f.parseChat([L('Tên mẫu', 0.07), L('Ship 12 Lê Lợi giúp em', 0.40)]);
+ok(pc.addr === '12 Lê Lợi' && !pc.items.length, 'ship + house number is the address');
+ok(f.parseItem('Ship em 1 phần cơm thịt xào').text === 'Cơm thịt xào', 'parseItem drops "Ship em"');
+process.exit(fail ? 1 : 0);

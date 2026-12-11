@@ -480,6 +480,12 @@ nav a{white-space:nowrap}
  header{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(6,15,38,.94)}
  nav a:not([aria-current=page]) .lg{display:none}
 }
+/* keep everything inside the screen width on phones */
+body{overflow-x:clip}
+.desk>*,.ticket,.cust,.ccard,.line,.line .l1,.line .l2{min-width:0;max-width:100%}
+.line .l1 .nm{overflow-wrap:anywhere}
+.line input[data-price]{width:96px;flex:none}
+.ticket .th h2{flex:1}
 </style>
 </head>
 <body>
@@ -755,11 +761,11 @@ function renderCart() {
   $('#cart').innerHTML = d.items.length ? d.items.map((i, x) => {
     const on = String(i.note || '').split(',').map(s => s.trim()).filter(Boolean);
     const custom = String(i.mid).startsWith('x-');
-    const open = S.openK.has(i.k) || custom;
+    const open = S.openK.has(i.k);
     return '<div class="line' + (open ? ' open' : '') + '" data-k="' + esc(i.k) + '"><span class="ix">' + (x + 1) + '</span>' +
       '<div class="l1"><div class="nm">' + esc(i.name) + (custom ? '<small class="new">Món ngoài thực đơn, chị xem lại giá</small>' : '') + '</div>' +
       (custom ? '<input data-price type="number" inputmode="numeric" step="1000" min="0" value="' + esc(i.price) + '" aria-label="Giá một phần">' : '<span class="pr">' + (Number(i.price) ? vnd(i.price * i.qty) : 'Miễn phí') + '</span>') + '</div>' +
-      '<div class="l2"><button class="ntog' + (i.note ? ' has' : '') + '" data-tog>' + (i.note ? esc(i.note) : '+ Ghi chú') + '</button>' +
+      '<div class="l2"><button class="ntog' + (i.note ? ' has' : '') + '" data-tog>' + (i.note ? esc(i.note) : open ? 'Ẩn ghi chú' : custom ? '+ Ghi chú, lưu vào thực đơn' : '+ Ghi chú') + '</button>' +
       '<div class="qty"><button data-q="-1" aria-label="Bớt">−</button><b>' + esc(i.qty) + '</b><button data-q="1" aria-label="Thêm">+</button></div></div>' +
       '<div class="more"><div class="chips">' + notes().map(n => '<button class="chip' + (on.includes(n) ? ' on' : '') + '" data-n="' + esc(n) + '">' + esc(n) + '</button>').join('') +
       (custom ? '<button class="chip sug" data-keep>Lưu vào thực đơn</button>' : '') + '</div>' +
@@ -987,6 +993,7 @@ function stripFill(s) {
       .replace(/^(chị|chi|c|anh|a|em|e|shop|quán|quan|cô|co|bác|bac)\s+(ơi|oi)\b[\s,!.]*/i, '')
       .replace(/^(lấy|lay|cho|đặt|dat|order|gọi|goi|thêm|them|mua|với lại|voi lai|vs lại|với|voi|vs|và|va|còn|con|rồi|roi|nữa|nua|làm|lam)\s+/i, '')
       .replace(/^(em|e|mình|minh|tôi|toi|tui|chị|chi|c|anh|a)\s+(?=(lấy|lay|cho|đặt|dat|order|gọi|goi|thêm|them|mua|muốn|muon|\d))/i, '')
+      .replace(/^(ship|giao|gửi|gui)\s+(cho\s+)?(em|e|mình|minh|chị|chi|c|anh|a)\s+(?=(\d|một|mot|hai|ba|bốn|bon|năm|nam|cho|lấy|lay|phần|phan|suất|suat|hộp|hop|cơm|com))/i, '')
       .replace(/^(muốn|muon)\s+/i, '')
       .replace(/^(cho\s+)?(em|e|mình|minh|tôi|toi|tui|chị|chi|anh)\s+/i, '')
       .replace(/[\s,.!]*(ạ|nhé|nhe|nha|nhá|nhen|với|vs|luôn|đi|nữa|nua|(?:giúp|giùm|giup|gium|cho)\s+(?:em|e|chị|chi|c|anh|a|mình|minh))[\s.!]*$/i, '');
@@ -1031,7 +1038,7 @@ function parseChat(lines) {
   const items = [], notes = []; let addr = '';
   bubbles.forEach(b => {
     const t = b.t.trim(), n = norm(t);
-    if (SHIP.test(n)) { const a = cleanAddr(t); if (a && !addr) addr = a; return; }
+    if (SHIP.test(n)) { const a = cleanAddr(t); const order = /^(\d{1,2}|một|mot|hai|ba)\s*(phần|phan|suất|suat|hộp|hop|ly|cơm|com)\s/i.test(a) && !ADDR.test(norm(a)); if (!order) { if (a && !addr) addr = a; return; } }
     if (!addr && /\d/.test(t) && ADDR.test(n)) { addr = cleanAddr(t); return; }
     if (/(?:\+?84|0)(?:[\s.\-]?\d){9}/.test(t) || /^(sdt|so dt|so dien thoai|dt)\b/.test(n)) return;
     if (/^(doi|thay|bo|huy|khong lay|thoi)\b/.test(norm(stripFill(t)))) { notes.push('Khách nhắn: ' + stripFill(t)); return; }
