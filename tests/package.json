@@ -1,0 +1,9 @@
+{
+  "name": "quan-com-app-tests",
+  "private": true,
+  "scripts": {
+    "flow": "node flowtest.js",
+    "ocr": "node ocrtest.js anh-mau/don-mau-1.png anh-mau/don-mau-2.png"
+  },
+  "devDependencies": { "jsdom": "^24.0.0", "tesseract.js": "5.1.1" }
+}
