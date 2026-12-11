@@ -486,6 +486,11 @@ body{overflow-x:clip}
 .line .l1 .nm{overflow-wrap:anywhere}
 .line input[data-price]{width:96px;flex:none}
 .ticket .th h2{flex:1}
+#gate{position:fixed;inset:0;z-index:100;background:var(--bg);display:grid;place-items:center;padding:20px}
+#gate form{width:min(380px,100%);background:var(--card);border-radius:var(--r);box-shadow:var(--sh);padding:26px 22px;display:grid;gap:12px}
+#gate h2{margin:0;font-size:24px}
+#gate p{margin:0;color:var(--soft)}
+#gate button{min-height:50px;font-size:17px}
 </style>
 </head>
 <body>
@@ -1489,6 +1494,119 @@ function renderAll() {
   if (S.view === 'thuc-don') renderMenuAdmin();
 }
 
+/* ---------------- data on Cloudflare D1 (when the page runs outside Claude) ---------------- */
+const API = 'https://com-trua-may-api.daviddat953.workers.dev';
+function cloudDb(base, getKey, onAuthFail) {
+  const cache = new Map(), subs = new Set();
+  let since = 0, day = '', loaded = false, dayLoaded = false, timer = null, failing = false;
+  const C = c => { if (!cache.has(c)) cache.set(c, new Map()); return cache.get(c); };
+  async function call(method, path, body) {
+    const r = await fetch(base + path, {method, headers: {'Content-Type': 'application/json', 'X-Key': getKey()}, body: body ? JSON.stringify(body) : undefined, cache: 'no-store'});
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401 && onAuthFail) onAuthFail();
+    if (!r.ok) throw new Error(j.error || 'Lỗi mạng ' + r.status);
+    return j;
+  }
+  function put(coll, id, ent) {
+    const m = C(coll), cur = m.get(id);
+    if (cur && cur.updated >= ent.updated) return false;
+    m.set(id, ent); since = Math.max(since, ent.updated); return true;
+  }
+  function apply(docs) {
+    const touched = new Set();
+    docs.forEach(d => { if (put(d.coll, d.id, {data: d.deleted ? null : d.data, updated: d.updated, deleted: d.deleted})) touched.add(d.coll); });
+    return touched;
+  }
+  function fire(touched, all) { subs.forEach(s => { if (all || touched.has(s.coll)) s.run(); }); }
+  async function sync(all) {
+    try {
+      const d = day, res = await call('GET', '/sync?since=' + Math.max(0, since - 3000) + '&day=' + encodeURIComponent(d));
+      const t = apply((res.docs || []).filter(x => x.coll !== 'orders' || d === day));
+      if (d === day && d && !dayLoaded) { dayLoaded = true; t.add('orders'); }
+      const first = !loaded; loaded = true;
+      if (failing) { failing = false; all = true; }
+      fire(t, all || first);
+    } catch (e) { if (!failing) { failing = true; subs.forEach(s => s.err && s.err(e)); } }
+  }
+  function loop() {
+    clearTimeout(timer);
+    timer = setTimeout(async () => { await sync(false); loop(); }, document.hidden ? 15000 : 3000);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { sync(false); loop(); } });
+  const snapDoc = (id, ent) => ({id, exists: !!(ent && !ent.deleted), data: () => ent && !ent.deleted ? JSON.parse(JSON.stringify(ent.data)) : undefined});
+  function listen(coll, filter, cb, err, single) {
+    let prev = null;
+    const s = {coll, err, run() {
+      if (!loaded || (coll === 'orders' && !single && !dayLoaded)) return;
+      if (single) { cb(snapDoc(single, C(coll).get(single))); return; }
+      const docs = [...C(coll)].filter(([, e]) => !e.deleted && (!filter || filter(e.data))).map(([id, e]) => snapDoc(id, e));
+      const ids = new Set(docs.map(d => d.id)), before = prev; prev = ids;
+      cb({docs, metadata: {fromCache: false}, docChanges: () => docs.filter(d => !before || !before.has(d.id)).map(d => ({type: 'added', doc: d}))});
+    }};
+    subs.add(s); s.run();
+    return () => subs.delete(s);
+  }
+  function ref(coll, id) {
+    const done = r => { put(coll, id, {data: r.data || null, updated: r.updated, deleted: !r.data}); fire(new Set([coll])); };
+    return {
+      id,
+      async get() { const r = await call('GET', '/doc/' + coll + '/' + id); return snapDoc(id, r.exists ? {data: r.data, updated: r.updated} : null); },
+      async set(data) { done(await call('PUT', '/doc/' + coll + '/' + id, {data})); },
+      async update(data) { done(await call('PUT', '/doc/' + coll + '/' + id, {data, merge: true})); },
+      async delete() { done(await call('DELETE', '/doc/' + coll + '/' + id)); },
+      onSnapshot(cb, err) { return listen(coll, null, cb, err, id); },
+    };
+  }
+  const coll = c => ({
+    doc: id => ref(c, id),
+    onSnapshot: (cb, err) => listen(c, null, cb, err),
+    where: (f, op, v) => {
+      if (c === 'orders' && f === 'day' && v !== day) { day = v; C('orders').clear(); since = 0; dayLoaded = false; setTimeout(() => sync(true), 0); }
+      return {onSnapshot: (cb, err) => listen(c, d => d && d[f] === v, cb, err)};
+    },
+  });
+  sync(true).then(loop);
+  return {collection: coll, doc: path => { const [c, id] = path.split('/'); return ref(c, id); }, refresh: () => sync(true)};
+}
+function shopGate(base) {
+  return new Promise(resolve => {
+    const KEY = 'comTruaMayKey';
+    const g = document.createElement('div');
+    g.id = 'gate';
+    g.innerHTML = '<form><h2>Cơm trưa Mây</h2><p id="gMsg">Đang kết nối…</p><input id="gKey" type="password" autocomplete="current-password" placeholder="Mã quán" hidden><input id="gKey2" type="password" autocomplete="new-password" placeholder="Nhập lại mã quán" hidden><button class="p" id="gGo" hidden>Vào</button></form>';
+    document.body.appendChild(g);
+    const msg = g.querySelector('#gMsg'), k1 = g.querySelector('#gKey'), k2 = g.querySelector('#gKey2'), go = g.querySelector('#gGo');
+    let mode = '';
+    const done = () => { g.remove(); resolve(true); };
+    const ask = (m, text) => { mode = m; msg.textContent = text; k1.hidden = false; k2.hidden = m !== 'new'; go.hidden = false; go.textContent = m === 'new' ? 'Đặt mã và vào' : 'Vào'; k1.focus(); };
+    async function check(key) { const r = await fetch(base + '/check', {headers: {'X-Key': key}, cache: 'no-store'}); return r.ok; }
+    g.querySelector('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const key = k1.value.trim();
+      if (key.length < 6) { msg.textContent = 'Mã quán cần ít nhất 6 ký tự.'; return; }
+      go.disabled = true;
+      try {
+        if (mode === 'new') {
+          if (key !== k2.value.trim()) { msg.textContent = 'Hai lần nhập chưa giống nhau.'; return; }
+          const r = await fetch(base + '/setup', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({key})});
+          if (!r.ok) { const j = await r.json().catch(() => ({})); msg.textContent = j.error || 'Chưa đặt được mã.'; if (r.status === 409) ask('old', 'Quán đã có mã. Nhập mã quán để vào.'); return; }
+        } else if (!(await check(key))) { msg.textContent = 'Sai mã quán. Thử lại nhé.'; k1.select(); return; }
+        localStorage.setItem(KEY, key); done();
+      } catch (err) { msg.textContent = 'Chưa kết nối được. Kiểm tra mạng rồi thử lại.'; }
+      finally { go.disabled = false; }
+    });
+    (async () => {
+      const saved = localStorage.getItem(KEY);
+      try {
+        if (saved && await check(saved)) return done();
+        const p = await (await fetch(base + '/ping', {cache: 'no-store'})).json();
+        if (!p.setup) ask('new', 'Lần đầu dùng: đặt một mã quán (ít nhất 6 ký tự). Các máy khác nhập mã này để vào.');
+        else ask('old', saved ? 'Mã quán đã đổi. Nhập mã mới để vào.' : 'Nhập mã quán để vào.');
+      } catch (e) { msg.textContent = 'Chưa kết nối được. Kiểm tra mạng rồi mở lại trang.'; }
+    })();
+  });
+}
+
 /* ---------------- data ---------------- */
 function subOrders() {
   if (unsubOrders) unsubOrders();
@@ -1508,15 +1626,21 @@ function subOrders() {
 let loadTimer = null;
 (async () => {
   loadTimer = setTimeout(() => banner('Chưa tải được dữ liệu. Kiểm tra mạng, dữ liệu có thể chưa mới nhất.'), 10000);
-  if (!window.claude || !window.claude.use) { clearTimeout(loadTimer); banner('Trang này cần mở trên Claude để lưu và đồng bộ đơn.'); return; }
-  db = await window.claude.use('db');
-  if (!db) { clearTimeout(loadTimer); banner('Chưa kết nối được dữ liệu. Hãy đăng nhập Claude rồi mở lại trang.'); return; }
-  try { assets = await window.claude.use('assets'); } catch (e) { assets = null; }
-  try {
-    const user = await window.claude.use('user');
-    const can = user ? await user.can('data.write') : null;
-    if (can === false) banner('Bạn đang chỉ xem. Nhờ chủ trang mời bạn với quyền Editor để nhận đơn và bấm Xong.');
-  } catch (e) {}
+  if (window.claude && window.claude.use) {
+    db = await window.claude.use('db');
+    if (!db) { clearTimeout(loadTimer); banner('Chưa kết nối được dữ liệu. Hãy đăng nhập Claude rồi mở lại trang.'); return; }
+    try { assets = await window.claude.use('assets'); } catch (e) { assets = null; }
+    try {
+      const user = await window.claude.use('user');
+      const can = user ? await user.can('data.write') : null;
+      if (can === false) banner('Bạn đang chỉ xem. Nhờ chủ trang mời bạn với quyền Editor để nhận đơn và bấm Xong.');
+    } catch (e) {}
+  } else {
+    clearTimeout(loadTimer);
+    await shopGate(API);
+    loadTimer = setTimeout(() => banner('Chưa tải được dữ liệu. Kiểm tra mạng, dữ liệu có thể chưa mới nhất.'), 10000);
+    db = cloudDb(API, () => localStorage.getItem('comTruaMayKey') || '', () => { localStorage.removeItem('comTruaMayKey'); banner('Mã quán đã đổi. Mở lại trang để nhập mã mới.'); });
+  }
   db.collection('menu').onSnapshot(s => { clearTimeout(loadTimer); S.menu = s.docs.map(d => ({id: d.id, ...d.data()})).sort((a, b) => String(a.cat || '').localeCompare(String(b.cat || ''), 'vi') || (a.order || 0) - (b.order || 0) || String(a.name).localeCompare(String(b.name), 'vi')); renderAll(); renderFav(); }, () => {});
   db.collection('customers').onSnapshot(s => { S.customers = s.docs.map(d => ({id: d.id, ...d.data()})); renderAll(); }, () => {});
   db.doc('settings/app').onSnapshot(s => { S.settings = s.exists ? s.data() : {}; renderAll(); }, () => {});

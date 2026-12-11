@@ -1,0 +1,9 @@
+name = "com-trua-may-api"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "com-trua-may"
+database_id = "92c6ca53-c27f-4c80-b46f-f36ad7f79aec"
