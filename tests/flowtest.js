@@ -96,7 +96,7 @@ const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)process.exitCode=1};
  ok(store.get('menu/m1').price===40000&&store.get('menu/m1').active,'existing dish reused with new price');
  // screenshot read: dishes the customer asked for
  A.window.location.hash='#nhan-don';await sleep(80);
- A.window.__qcTest.applyOcr([{t:'Thanh Vân',x:.2,x1:.5,y:.05,y1:.07},{t:'Chị ơi lấy em 2 thịt kho trứng',x:.05,x1:.4,y:.3,y1:.32},{t:'1 trà sữa nhé',x:.05,x1:.3,y:.4,y1:.42},{t:'Ship 12 Lê Lợi giúp em',x:.05,x1:.4,y:.5,y1:.52}]);
+ A.window.__qcTest.applyOcr([{t:'Thanh Vân',x:.2,x1:.5,y:.05,y1:.07},{t:'Chị ơi lấy em 2 thịt kho trứng, ít cơm',x:.05,x1:.4,y:.3,y1:.32},{t:'1 trà sữa nhé',x:.05,x1:.3,y:.4,y1:.42},{t:'Ship 12 Lê Lợi giúp em',x:.05,x1:.4,y:.5,y1:.52}]);
  ok(a.querySelector('#cName').value==='Thanh Vân'&&a.querySelector('#cAddr').value==='12 Lê Lợi','name and address from screenshot');
  ok(a.querySelectorAll('#ocrDish .it').length===2,'two dishes heard');
  click(a,'#ocrDish [data-hall]');await sleep(20);
@@ -106,6 +106,7 @@ const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)process.exitCode=1};
  click(a,'#oSubmit');await sleep(300);
  const o3=[...store.values()].find(v=>v&&v.no===3);
  ok(o3&&o3.items.some(i=>i.mid==='x-tra-sua'&&i.price===25000),'off-menu item saved with price');
+ ok(o3&&o3.items.some(i=>i.qty===2&&i.note==='Ít cơm'),'customer note from screenshot kept on its dish');
  const c3=[...store.values()].find(v=>v&&v.name==='Thanh Vân'&&v.fav);
  ok(c3&&!Object.keys(c3.fav).some(k=>k.startsWith('x-')),'off-menu item not counted as usual dish');
  console.log('errors:',A.errs,K.errs,G.errs);

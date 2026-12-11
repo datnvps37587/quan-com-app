@@ -742,17 +742,17 @@ function renderMenuGrid() {
 document.getElementById('catRail') && document.getElementById('catRail').addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (b) { S.cat = b.dataset.cat; renderMenuGrid(); } });
 $('#menuGrid').addEventListener('click', e => { const b = e.target.closest('[data-m]'); if (b) addItem(b.dataset.m, 1, true); });
 
-function addItem(mid, qty, quiet) {
-  const m = S.menu.find(x => x.id === mid); if (!m) return;
-  const it = S.draft.items.find(i => i.mid === mid && !i.note);
-  if (it) it.qty += qty; else S.draft.items.push({k: uid(), mid, name: m.name, price: Number(m.price) || 0, qty, note: ''});
+function addItem(mid, qty, quiet, note) {
+  const m = S.menu.find(x => x.id === mid); if (!m) return; note = note || '';
+  const it = S.draft.items.find(i => i.mid === mid && (i.note || '') === note);
+  if (it) it.qty += qty; else S.draft.items.push({k: uid(), mid, name: m.name, price: Number(m.price) || 0, qty, note});
   renderCart(); if (!quiet) toast('Đã thêm ' + qty + ' ' + m.name);
 }
 function slug(s) { return norm(s).replace(/\s+/g, '-').slice(0, 40) || 'mon'; }
-function addCustom(name, qty, quiet) {
-  const mid = 'x-' + slug(name);
-  const it = S.draft.items.find(i => i.mid === mid && !i.note);
-  if (it) it.qty += qty; else S.draft.items.push({k: uid(), mid, name, price: guessPrice(name), qty, note: '', custom: true});
+function addCustom(name, qty, quiet, note) {
+  const mid = 'x-' + slug(name); note = note || '';
+  const it = S.draft.items.find(i => i.mid === mid && (i.note || '') === note);
+  if (it) it.qty += qty; else S.draft.items.push({k: uid(), mid, name, price: guessPrice(name), qty, note, custom: true});
   renderCart(); if (!quiet) toast('Đã thêm ' + qty + ' ' + name);
 }
 S.openK = S.openK || new Set();
@@ -934,7 +934,20 @@ async function runOcr(im) {
       if (n && sum / n < 110) { for (let i = 0; i < d.length; i += 4) { d[i] = 255 - d[i]; d[i + 1] = 255 - d[i + 1]; d[i + 2] = 255 - d[i + 2]; } x.putImageData(id, 0, 0); }
     } catch (e) { /* keep original */ }
     const r = await w.recognize(c, {}, {text: true, blocks: true, hocr: false, tsv: false});
-    const lines = ocrLines(r.data, c.width, c.height);
+    let lines = ocrLines(r.data, c.width, c.height);
+    if (!guessName(lines)) {
+      // short names in the title bar (like "Nh") are easy to miss: read the top strip again, larger
+      try {
+        const y0 = Math.round(c.height * 0.045), hh = Math.round(c.height * 0.13) - y0;
+        for (const k of [1, 3]) {
+          const hc = document.createElement('canvas'); hc.width = c.width * k; hc.height = hh * k;
+          hc.getContext('2d').drawImage(c, 0, y0, c.width, hh, 0, 0, hc.width, hc.height);
+          const r2 = await w.recognize(hc, {}, {text: true, blocks: true, hocr: false, tsv: false});
+          const top = ocrLines(r2.data, hc.width, hc.height).map(l => ({...l, y: (y0 + l.y * hh) / c.height, y1: (y0 + l.y1 * hh) / c.height}));
+          const nb = guessNameLine(top); if (nb) { lines = [nb.line, ...lines].sort((a, b) => a.y - b.y); break; }
+        }
+      } catch (e) { /* keep what we have */ }
+    }
     S.ocrBusy = false;
     applyOcr(lines);
   } catch (e) {
@@ -960,12 +973,12 @@ function ocrLines(data, W, H) {
 function nameRuns(t) {
   const ws = t.split(/\s+/).map(w => w.replace(/^[^A-Za-zÀ-ỹĐđ]+|[^A-Za-zÀ-ỹĐđ]+$/g, '')), runs = [];
   let cur = [];
-  ws.forEach(w => { if (w && isWord(w) && isUp(w) && !SKIP.test(norm(w))) cur.push(w); else { if (cur.length) runs.push(cur); cur = []; } });
+  ws.forEach(w => { if (w && w.length > 1 && isWord(w) && isUp(w) && !SKIP.test(norm(w))) cur.push(w); else { if (cur.length) runs.push(cur); cur = []; } });
   if (cur.length) runs.push(cur);
   return runs.map(r => r.join(' ')).filter(r => r.length >= 2 && !SKIP.test(norm(r)));
 }
 function guessNameLine(lines) {
-  const top = lines.filter(l => l.y < 0.18 && !/^\d{1,2}[:.]\d{2}/.test(l.t));
+  const top = lines.filter(l => l.y < 0.13 && !/^\d{1,2}[:.]\d{2}/.test(l.t) && !SYS.test(norm(l.t)));
   let best = null;
   top.forEach(l => nameRuns(l.t).forEach(r => {
     const sc = r.split(' ').length * 10 + r.length - (l.y < 0.04 ? 25 : 0);
@@ -979,38 +992,44 @@ const ADDR = /(\bduong\b|\bpho\b|phuong|\bquan\b|\bhem\b|\bkiet\b|\bngo\b|\bngac
 const SHIP = /^(ship|giao|gui|dia chi|dc|d c|den|toi|ve)\b/;
 function cleanAddr(t) {
   let s = t.replace(/^(ship|giao|gửi|gui|địa chỉ|dia chi|đ\/c|đc|dc)\s*(hàng|hang|giúp|giup|giùm|gium|cho|tới|toi|đến|den|qua|về|ve|ra|lên|len|vô|vo)?\s*(em|e|mình|minh|chị|c|anh|a)?\s*(tới|toi|đến|den|qua|về|ve|ra|lên|len|vô|vo|ở|o|tại|tai)?\s*[:\-]?\s*/i, '');
-  for (let i = 0; i < 4; i++) s = s.replace(/[\s,.!]*(giúp|giup|giùm|gium|cho)?\s*(em|e|mình|minh)?\s*(nhé|nhe|nha|nhá|ạ|a|với|nhen|luôn|đi)[\s.!]*$/i, '').replace(/[\s,.!]*(giúp|giup|giùm|gium)\s*(em|e|mình|minh)[\s.!]*$/i, '');
+  for (let i = 0; i < 4; i++) s = s.replace(/[\s,.!]*(nhé|nhe|nha|nhá|ạ|a)\s+(chị|chi|c|anh|a|em|e|shop|quán|quan|cô|co)[\s.!]*$/i, '').replace(/[\s,.!]*(giúp|giup|giùm|gium|cho)?\s*(em|e|mình|minh)?\s*(nhé|nhe|nha|nhá|ạ|a|với|nhen|luôn|đi)[\s.!]*$/i, '').replace(/[\s,.!]*(giúp|giup|giùm|gium)\s*(em|e|mình|minh)[\s.!]*$/i, '');
   return s.trim();
 }
 const NUMW = {mot: 1, hai: 2, ba: 3, bon: 4, tu: 4, nam: 5, sau: 6, bay: 7, tam: 8, chin: 9, muoi: 10};
 const ABBR = [[/\bts\b/gi, 'trà sữa'], [/\bcfs\b/gi, 'cà phê sữa'], [/\bcf\b/gi, 'cà phê'], [/\bnc\b/gi, 'nước'], [/\bkhg\b|\bko\b/gi, 'không']];
 const UNITS = 'phần|phan|suất|suat|hộp|hop|ly|cốc|coc|chai|lon|cái|cai|tô|to|đĩa|dia|dĩa|bát|bat|chén|chen|gói|goi|x';
+const fold = s => Array.from(s).map(c => (c.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[đĐ]/g, 'd').toLowerCase() || c).charAt(0)).join('');
+const cutF = (s, re) => { s = s.normalize('NFC'); const m = fold(s).match(re); return m ? s.slice(0, m.index) + s.slice(m.index + m[0].length) : s; };
+const PRON = 'em|e|minh|toi|tui|chi|c|anh|a|co|bac';
 function stripFill(s) {
-  let prev;
+  let prev; s = String(s).normalize('NFC');
   do {
     prev = s;
-    s = s.replace(/^[\s,.!:;\-]+/, '')
-      .replace(/^(chị|chi|c|anh|a|em|e|shop|quán|quan|cô|co|bác|bac)\s+(ơi|oi)\b[\s,!.]*/i, '')
-      .replace(/^(lấy|lay|cho|đặt|dat|order|gọi|goi|thêm|them|mua|với lại|voi lai|vs lại|với|voi|vs|và|va|còn|con|rồi|roi|nữa|nua|làm|lam)\s+/i, '')
-      .replace(/^(em|e|mình|minh|tôi|toi|tui|chị|chi|c|anh|a)\s+(?=(lấy|lay|cho|đặt|dat|order|gọi|goi|thêm|them|mua|muốn|muon|\d))/i, '')
-      .replace(/^(ship|giao|gửi|gui)\s+(cho\s+)?(em|e|mình|minh|chị|chi|c|anh|a)\s+(?=(\d|một|mot|hai|ba|bốn|bon|năm|nam|cho|lấy|lay|phần|phan|suất|suat|hộp|hop|cơm|com))/i, '')
-      .replace(/^(muốn|muon)\s+/i, '')
-      .replace(/^(cho\s+)?(em|e|mình|minh|tôi|toi|tui|chị|chi|anh)\s+/i, '')
+    s = cutF(s, /^[\s,.!:;\-]+/);
+    s = cutF(s, /^(chi|c|anh|a|em|e|shop|quan|co|bac)\s+oi\b[\s,!.]*/);
+    s = cutF(s, /^(lay|cho|dat|order|goi|them|mua|voi lai|vs lai|voi|vs|va|con|roi|nua|lam)\s+/);
+    s = cutF(s, /^(em|e|minh|toi|tui|chi|c|anh|a)\s+(?=(lay|cho|dat|order|goi|them|mua|muon|\d))/);
+    s = cutF(s, /^(ship|giao|gui)\s+(giup\s+|gium\s+|cho\s+)?(em|e|minh|chi|c|anh|a)\s+(?=(\d|mot|hai|ba|bon|nam|cho|lay|phan|suat|hop|com))/);
+    s = cutF(s, /^muon\s+/);
+    s = cutF(s, /^(cho\s+)?(em|e|minh|toi|tui|chi|anh)\s+/);
+    s = s.replace(/[\s,.!]*(?:nhé|nhe|nha|nhá|ạ|a|nhen)\s+(?:shop|quán|quan|chị|chi|c|em|e|anh|cô|co)[\s.!]*$/i, '')
       .replace(/[\s,.!]*(ạ|nhé|nhe|nha|nhá|nhen|với|vs|luôn|đi|nữa|nua|(?:giúp|giùm|giup|gium|cho)\s+(?:em|e|chị|chi|c|anh|a|mình|minh))[\s.!]*$/i, '');
   } while (s !== prev);
   return s.trim();
 }
+const UNF = 'phan|suat|hop|ly|coc|chai|lon|cai|to|dia|bat|chen|goi|x';
 function parseItem(raw) {
   let s = stripFill(raw); if (!s) return null;
-  let qty = 0, m;
-  if ((m = s.match(new RegExp('^(\\d{1,2})\\s*(' + UNITS + ')?\\s+(.+)$', 'i')))) { qty = +m[1]; s = m[3]; }
-  else if ((m = s.match(new RegExp('^(\\S+)\\s+(' + UNITS + ')\\s+(.+)$', 'i'))) && NUMW[norm(m[1])]) { qty = NUMW[norm(m[1])]; s = m[3]; }
+  let qty = 0, m, f = fold(s);
+  if ((m = f.match(new RegExp('^(\\d{1,2})\\s*(' + UNF + ')?\\s+(?=\\S)')))) { qty = +m[1]; s = s.slice(m[0].length); }
+  else if ((m = f.match(new RegExp('^(\\S+)\\s+(' + UNF + ')\\s+(?=\\S)'))) && NUMW[m[1]]) { qty = NUMW[m[1]]; s = s.slice(m[0].length); }
   else if ((m = s.match(/^(.+?)\s*x\s*(\d{1,2})$/i))) { qty = +m[2]; s = m[1]; }
+  if (!qty) s = cutF(s, /^(phan|suat|hop|dia|ly|coc|chen)\s+(?=\S)/);
   if (!qty && (m = s.match(new RegExp('^(' + UNITS.replace('|x', '') + ')\\s+(.+)$', 'i')))) s = m[2];
   ABBR.forEach(([re, w]) => { s = s.replace(re, w); });
   s = stripFill(s);
   if (s.replace(/[^A-Za-zÀ-ỹĐđ]/g, '').length < 3) return null;
-  return {qty: Math.max(1, Math.min(50, qty || 1)), text: s.charAt(0).toUpperCase() + s.slice(1)};
+  return {qty: Math.max(1, Math.min(50, qty || 1)), text: s.charAt(0).toUpperCase() + s.slice(1), qtyGiven: !!qty};
 }
 const STOPT = new Set(['phan', 'suat', 'hop', 'ly', 'coc', 'chai', 'lon', 'cai', 'to', 'dia', 'mon', 'bat', 'chen', 'goi']);
 const toks = s => norm(s).split(' ').filter(w => w && !STOPT.has(w));
@@ -1026,38 +1045,71 @@ function matchMenu(text) {
   return best && best.m;
 }
 const NOTEW = /^(it|nhieu|khong|ko|k|them|bo|de rieng|rieng|lay rieng|cay|ngot|da rieng|it da|khong da)\b/;
-function parseChat(lines) {
+// system lines of Messenger and Zalo: friend notice, unread marker, reply header, call cards, sent/seen
+const SYS = /(hien da la ban be|da la ban be|tin nhan chua doc|da tra loi|ban da tra loi|tra loi tin|cuoc goi|goi lai|goi nho|\bphut\b.*\bgiay\b|^\d+ giay$|video call|missed call|da gui|da xem|da nhan|dang hoat dong|vua truy cap|truy cap|hoat dong|online|active|dang nhap|dang go|typing|da thu hoi|thu hoi tin nhan|bay to cam xuc)/;
+const CUTW = /(tin nhan chua doc|hien da la ban be|da la ban be|^\d{1,2} \d{2} hom nay$|^hom nay$|^today$)/;
+const COMPOSER = /(\baa\b|^tin nhan\b|nhap tin|soan tin|^message\b|^nhan tin)/;
+const FOOD = /\b(com|canh|thit|ca|ga|vit|bo|heo|rau|trung|suon|muc|tom|bun|mi|chao|xoi|banh|nuoc|tra|che|kho|chien|xao|luoc|nuong|rim|ram|chua ngot|sot|dau hu|dau phu|cha|nem|lap xuong|ba roi)\b/;
+const PLACE = /(\btiem\b|cua hang|\bcty\b|cong ty|\btruong\b|benh vien|\bbv\b|ngan hang|store|mart\b|sieu thi|cay xang|nha thuoc|\bubnd\b|uy ban|toa nha|van phong|\bvp\b|\bxuong\b|\bnha may\b|\bspa\b|\bnail\b|salon|\bcafe\b|ca phe|khach san|\bks\b|\bkhu\b|\bnga\b|cong vien|\bden\b.*\bdo\b)/;
+const LEADQ = /^(\d{1,2}|mot|hai|ba|bon|nam)\s+\S/;
+const PHONE = /(?:\+?84|0)(?:[\s.\-]?\d){9}/;
+function bodyLines(lines) {
   const nb = guessNameLine(lines);
-  const cut = nb ? nb.line.y1 : 0.06;
-  const body = lines.filter(l => l.y > cut + 0.005 && l.x < 0.45 && !/(truy cap|hoat dong|online|active|dang nhap|dang go|typing)/.test(norm(l.t)) && !/^\d{1,2}[:.]\d{2}\b/.test(l.t) && !/^(hôm nay|hôm qua|thứ|t[2-7]\b|cn\b)/i.test(l.t));
+  let cut = nb ? nb.line.y1 : 0.06;
+  lines.forEach(l => { if (l.y > cut && CUTW.test(norm(l.t))) cut = l.y1; });
+  let body = lines.filter(l => l.y > cut + 0.005 && l.x < 0.45 && !(l.x > 0.25 && l.x1 > 0.88) &&
+    !SYS.test(norm(l.t)) && !(l.y > 0.86 && COMPOSER.test(norm(l.t))) &&
+    !/^\d{1,2}[:.]\d{2}\b/.test(l.t) && !/^(hôm nay|hôm qua|thứ|t[2-7]\b|cn\b)/i.test(l.t));
+  // text inside pictures and quoted replies is much smaller than chat text
+  const maxH = Math.max(0, ...body.filter(l => l.t.replace(/[^A-Za-zÀ-ỹĐđ0-9]/g, '').length >= 5).map(l => l.y1 - l.y));
+  const minH = Math.min(maxH * 0.55, 0.0145);
+  return body.filter(l => l.y1 - l.y >= minH);
+}
+function isPlace(t) {
+  const n = norm(t), w = n.split(' ');
+  if (PHONE.test(t) || w.length > 8 || FOOD.test(n)) return false;
+  if (PLACE.test(n) || (/\d/.test(t) && ADDR.test(n))) return true;
+  const caps = t.split(/\s+/).filter(x => /^[A-ZÀ-ỸĐ]/.test(x)).length;
+  return w.length >= 2 && caps === w.length && !matchMenu(t);
+}
+function parseChat(lines) {
+  const body = bodyLines(lines);
   const bubbles = [];
   body.forEach(l => {
     const last = bubbles[bubbles.length - 1], h = l.y1 - l.y;
-    if (last && l.y - last.y1 < h * 0.75) { last.t += ' ' + l.t; last.y1 = l.y1; } else bubbles.push({t: l.t, y: l.y, y1: l.y1});
+    if (last && l.y - last.y1 < h * 0.75) { last.t += (LEADQ.test(fold(l.t)) ? '\n' : ' ') + l.t; last.y1 = l.y1; } else bubbles.push({t: l.t, y: l.y, y1: l.y1});
   });
-  const items = [], notes = []; let addr = '';
+  const items = [], notes = []; let addr = '', phone = '';
+  const setAddr = a => { a = cleanAddr(a); if (a && !addr && a.replace(/[^A-Za-zÀ-ỹĐđ0-9]/g, '').length >= 2 && !fold(a).split(/\s+/).every(w => /^(em|e|minh|toi|chi|c|anh|a|co|bac|nha|nhe|a|nhen|shop|quan|giup|gium|voi|luon|di|nhanh|lien|ngay|som)$/.test(w))) addr = a; };
   bubbles.forEach(b => {
-    const t = b.t.trim(), n = norm(t);
-    if (SHIP.test(n)) { const a = cleanAddr(t); const order = /^(\d{1,2}|một|mot|hai|ba)\s*(phần|phan|suất|suat|hộp|hop|ly|cơm|com)\s/i.test(a) && !ADDR.test(norm(a)); if (!order) { if (a && !addr) addr = a; return; } }
-    if (!addr && /\d/.test(t) && ADDR.test(n)) { addr = cleanAddr(t); return; }
-    if (/(?:\+?84|0)(?:[\s.\-]?\d){9}/.test(t) || /^(sdt|so dt|so dien thoai|dt)\b/.test(n)) return;
+    let t = b.t.trim(); const n = norm(t);
+    const pm = t.match(PHONE); if (pm) { if (!phone) phone = pm[0].replace(/[^\d+]/g, '').replace(/^\+?84/, '0'); t = t.replace(pm[0], ' ').trim(); if (t.replace(/[^A-Za-zÀ-ỹĐđ]/g, '').length < 3) return; }
+    if (/^(sdt|so dt|so dien thoai|dt)\b/.test(n)) return;
+    if (SHIP.test(n)) { const a = cleanAddr(t); const order = /^(\d{1,2}|một|mot|hai|ba)\s*(phần|phan|phân|suất|suat|hộp|hop|ly|cơm|com)\s/i.test(a) && !ADDR.test(norm(a)); if (!order) { setAddr(t); return; } }
+    if (!addr && /\d/.test(t) && ADDR.test(n) && !LEADQ.test(fold(stripFill(t)))) { setAddr(t); return; }
     if (/^(doi|thay|bo|huy|khong lay|thoi)\b/.test(norm(stripFill(t)))) { notes.push('Khách nhắn: ' + stripFill(t)); return; }
-    stripFill(t).split(/\s*(?:,|;|\+|\n|\s(?:và|va|với|voi|vs|thêm|them|với lại)\s)\s*/i).forEach(part => {
+    let body = stripFill(t);
+    // "... thịt kho qua tiệm sửa xe X": the part after qua/tới/đến is where to bring it
+    const f = fold(body), wm = f.match(/\s(qua|toi|den|ra|len|vo|ve|o|tai)\s+(?=\S)/);
+    if (wm) { const head = body.slice(0, wm.index), tail = body.slice(wm.index + wm[0].length); const hi = parseItem(head); if (hi && (matchMenu(hi.text) || hi.qtyGiven) && tail.replace(/[^A-Za-zÀ-ỹĐđ0-9]/g, '').length >= 4) { setAddr(tail); body = head; } }
+    const parts = body.split(/\s*(?:,|;|\+|\n|\s(?:và|va|với|voi|vs|thêm|them|với lại)\s)\s*/i);
+    if (parts.length === 1 && !addr && isPlace(body) && !LEADQ.test(fold(body))) { setAddr(body); return; }
+    parts.forEach(part => {
       const it = parseItem(part); if (!it) return;
       const m = matchMenu(it.text);
-      if (!m && NOTEW.test(norm(it.text))) { notes.push(it.text); return; }
-      items.push({...it, m});
+      if (!m && NOTEW.test(norm(it.text))) { const last = items[items.length - 1]; if (last && last.y === b.y) last.note = last.note ? last.note + ', ' + it.text.toLowerCase() : it.text; else notes.push(it.text); return; }
+      items.push({qty: it.qty, text: it.text, m, y: b.y});
     });
   });
-  return {items, notes, addr};
+  return {items: items.map(({y, ...it}) => it), notes, addr, phone};
 }
-function guessAddr(lines) { const l = lines.find(l => l.y > 0.1 && /\d/.test(l.t) && ADDR.test(norm(l.t))); return l ? cleanAddr(l.t) : ''; }
+function guessAddr(lines) { const l = bodyLines(lines).find(l => /\d/.test(l.t) && ADDR.test(norm(l.t))); return l ? cleanAddr(l.t) : ''; }
 
 function applyOcr(lines) {
   const st = $('#ocrStatus');
   if (!lines.length) { st.textContent = 'Không thấy chữ nào trong ảnh. Chị gõ tên khách và chọn món như bình thường.'; return; }
   const text = lines.map(l => l.t).join('\n');
-  const name = guessName(lines), phone = guessPhone(text), pc = parseChat(lines), addr = pc.addr || guessAddr(lines);
+  const name = guessName(lines), pc = parseChat(lines), phone = pc.phone, addr = pc.addr || guessAddr(lines);
   const filled = [];
   if (name && !$('#cName').value) { $('#cName').value = name; filled.push('tên'); }
   if (phone && !$('#cPhone').value) { $('#cPhone').value = phone; filled.push('số điện thoại'); }
@@ -1085,13 +1137,14 @@ function renderHeard() {
     const same = m && norm(m.name) === norm(it.text);
     return '<div class="it"><b>' + esc(it.qty) + '×</b><div>' + esc(m ? m.name : it.text) +
       (m ? (same ? '' : '<small>Khách viết: ' + esc(it.text) + '</small>') : '<small class="new">Không có trong thực đơn hôm nay</small>') +
+      (it.note ? '<small>Ghi chú: ' + esc(it.note) + '</small>' : '') +
       '</div><button class="sm" data-hi="' + i + '"' + (it.added ? ' disabled' : '') + '>' + (it.added ? 'Đã thêm' : 'Thêm') + '</button></div>';
   }).join('') + (left > 1 ? '<button class="all y" data-hall>Thêm hết vào phiếu</button>' : '') + '</div>';
 }
 function addHeard(i, quiet) {
   const it = (S.draft.heard || [])[i]; if (!it || it.added) return;
   const m = it.m && S.menu.find(x => x.id === it.m.id);
-  if (m) addItem(m.id, it.qty, quiet); else addCustom(it.text, it.qty, quiet);
+  if (m) addItem(m.id, it.qty, quiet, it.note); else addCustom(it.text, it.qty, quiet, it.note);
   it.added = true;
 }
 $('#ocrDish').addEventListener('click', e => {
